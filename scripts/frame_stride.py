@@ -22,7 +22,7 @@ def parse_args() -> argparse.Namespace:
         "--device",
         default="auto",
         choices=["auto", "cpu", "cuda"],
-        help="Frame extraction device. cuda uses ffmpeg NVDEC when ffmpeg is installed.",
+        help="Frame extraction device. auto/cuda try ffmpeg NVDEC (GPU) first and fall back to CPU; cpu forces CPU.",
     )
     parser.add_argument(
         "--images-per-video",
@@ -64,14 +64,17 @@ def ffmpeg_path() -> str | None:
 
 
 def ffmpeg_has_cuda(ffmpeg: str) -> bool:
-    process = subprocess.run(
-        [ffmpeg, "-hide_banner", "-hwaccels"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        check=False,
-    )
-    return "cuda" in process.stdout.lower()
+    try:
+        process = subprocess.run(
+            [ffmpeg, "-hide_banner", "-hwaccels"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return process.returncode == 0 and "cuda" in process.stdout.lower()
 
 
 def video_frame_count(video_path: Path) -> int:
@@ -187,17 +190,16 @@ def extract_video_with_device(
     device: str,
     ffmpeg: str | None,
 ) -> int:
-    if device == "cuda":
-        if ffmpeg is None:
-            raise RuntimeError("CUDA frame extraction requested, but ffmpeg is not installed.")
-        if not ffmpeg_has_cuda(ffmpeg):
-            raise RuntimeError("CUDA frame extraction requested, but ffmpeg does not list cuda in -hwaccels.")
-        return extract_video_cuda(video_path, input_dir, output_dir, stride, images_per_video, image_ext, ffmpeg)
-    if device == "auto" and ffmpeg is not None and ffmpeg_has_cuda(ffmpeg):
-        try:
-            return extract_video_cuda(video_path, input_dir, output_dir, stride, images_per_video, image_ext, ffmpeg)
-        except Exception as exc:
-            print(f"CUDA frame extraction unavailable for {video_path.name}; falling back to CPU: {exc}", flush=True)
+    # GPU first (auto/cuda), CPU when the GPU path is unavailable or fails.
+    if device in ("auto", "cuda"):
+        if ffmpeg is not None and ffmpeg_has_cuda(ffmpeg):
+            try:
+                return extract_video_cuda(video_path, input_dir, output_dir, stride, images_per_video, image_ext, ffmpeg)
+            except Exception as exc:
+                print(f"GPU frame extraction failed for {video_path.name}; falling back to CPU: {exc}", flush=True)
+        else:
+            reason = "ffmpeg is not installed" if ffmpeg is None else "ffmpeg has no working CUDA support"
+            print(f"GPU frame extraction unavailable ({reason}); using CPU for {video_path.name}.", flush=True)
     return extract_video(video_path, input_dir, output_dir, stride, images_per_video, image_ext)
 
 

@@ -169,8 +169,20 @@ def run_ros1(args: argparse.Namespace) -> None:
         detector.close()
 
 
+def gpu_or_cpu(device):
+    """GPU first: keep the requested device, but use CPU when CUDA is unavailable."""
+    if device is None or str(device).strip().lower() == "cpu":
+        return device  # None lets YOLO pick (GPU first, then CPU)
+    import torch
+    if torch.cuda.is_available():
+        return device
+    print(f"GPU not available (requested device '{device}'); falling back to CPU.", flush=True)
+    return "cpu"
+
+
 def main() -> None:
     args = parse_args()
+    args.device = gpu_or_cpu(args.device)
 
     try:
         import rclpy  # noqa: F401

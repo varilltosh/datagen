@@ -228,8 +228,20 @@ def write_summary(
     print(f"Summary saved to {summary_path}")
 
 
+def gpu_or_cpu(device):
+    """GPU first: keep the requested device, but use CPU when CUDA is unavailable."""
+    if device is None or str(device).strip().lower() == "cpu":
+        return device  # None lets YOLO pick (GPU first, then CPU)
+    import torch
+    if torch.cuda.is_available():
+        return device
+    print(f"GPU not available (requested device '{device}'); falling back to CPU.", flush=True)
+    return "cpu"
+
+
 def main() -> int:
     args = parse_args()
+    args.device = gpu_or_cpu(args.device)
     data_path, project_dir = validate_paths(args.data, args.project)
     prepare_yolo_dataset_layout(data_path)
 

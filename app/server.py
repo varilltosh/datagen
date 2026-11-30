@@ -1188,6 +1188,17 @@ def datagen_device() -> torch.device:
     return torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
 
+def yolo_device(requested) -> str:
+    """GPU first: keep the requested GPU device, but use CPU when CUDA is unavailable."""
+    req = str(requested if requested is not None else "").strip()
+    if req.lower() == "cpu":
+        return "cpu"
+    if torch.cuda.is_available():
+        return req if req and req.lower() != "auto" else "0"
+    append_log(f"GPU not available (requested device '{req or 'auto'}'); falling back to CPU.")
+    return "cpu"
+
+
 def _list_bg_categories() -> list[str]:
     """Return names of immediate subdirs of BG_DIR (each is a background category)."""
     if not BG_DIR.exists():
@@ -2572,7 +2583,7 @@ def train_model() -> None:
         batch    = int(get_cfg("phase3", "batch",   default=16))
         imgsz    = int(get_cfg("phase3", "imgsz",   default=640))
         model    = str(get_cfg("phase3", "model",   default="yolo11n.pt"))
-        device   = str(get_cfg("phase3", "device",  default="0"))
+        device   = yolo_device(get_cfg("phase3", "device", default="0"))
         proj_rel = str(get_cfg("phase3", "project", default="runs/detect"))
         name     = str(get_cfg("phase3", "name",    default="train"))
         proj_abs = str(PROJECT_DIR / proj_rel)
@@ -2755,7 +2766,8 @@ def evaluate_video(video_path: Path, model_path: Path) -> None:
         except Exception as exc:
             raise RuntimeError(f"Failed to load model: {exc}") from exc
 
-        append_log(f"Model loaded: {model_path.name}")
+        infer_device = yolo_device("auto")
+        append_log(f"Model loaded: {model_path.name} (device: {infer_device})")
 
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
@@ -2795,7 +2807,7 @@ def evaluate_video(video_path: Path, model_path: Path) -> None:
                     break
                 if frame_idx % frame_interval == 0:
                     time_sec = round(frame_idx / fps, 3)
-                    results = model(frame, verbose=False)
+                    results = model(frame, verbose=False, device=infer_device)
                     for r in results:
                         if r.boxes is not None:
                             for box in r.boxes:
@@ -2970,7 +2982,8 @@ def run_ros_detection(model_path: Path) -> None:
         set_job(running=False, stage="Error", error=err, message=err)
         return
 
-    append_log(f"Model loaded: {model_path.name}")
+    infer_device = yolo_device("auto")
+    append_log(f"Model loaded: {model_path.name} (device: {infer_device})")
 
     PHASE4_DIR.mkdir(parents=True, exist_ok=True)
     csv_path = PHASE4_DIR / "ros_detection.csv"
@@ -3009,7 +3022,7 @@ def run_ros_detection(model_path: Path) -> None:
 
             self._frame += 1
             ts = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-            results = model(frame, verbose=False)
+            results = model(frame, verbose=False, device=infer_device)
             detections = []
             for r in results:
                 if r.boxes is None:

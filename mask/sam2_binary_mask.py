@@ -53,7 +53,8 @@ def main() -> int:
     if not checkpoint.is_file():
         raise FileNotFoundError(f"SAM2 checkpoint not found: {checkpoint}")
     if args.device.startswith("cuda") and not torch.cuda.is_available():
-        raise RuntimeError("CUDA was requested for SAM2, but torch.cuda.is_available() is False.")
+        print("CUDA is not available; falling back to CPU for SAM2.", flush=True)
+        args.device = "cpu"
 
     images = image_files(input_dir)
     if args.limit:

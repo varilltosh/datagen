@@ -87,7 +87,8 @@ def providers_for_device(device: str) -> list[str] | None:
     available = ort.get_available_providers()
     if device == "cpu":
         return ["CPUExecutionProvider"]
-    if device == "cuda":
+    # auto and cuda: GPU first, CPU fallback.
+    if device in ("auto", "cuda"):
         if "CUDAExecutionProvider" in available:
             return ["CUDAExecutionProvider", "CPUExecutionProvider"]
         print(
@@ -175,11 +176,16 @@ def main() -> int:
     mask_dir.mkdir(parents=True, exist_ok=True)
     providers = providers_for_device(args.device)
     if providers is None:
-        session = new_session(args.model)
-        provider_message = "auto"
-    else:
+        providers = ["CPUExecutionProvider"]
+    try:
         session = new_session(args.model, providers=providers)
-        provider_message = ", ".join(providers)
+    except Exception as exc:
+        if providers == ["CPUExecutionProvider"]:
+            raise
+        print(f"GPU session failed ({exc}). Falling back to CPUExecutionProvider.", flush=True)
+        providers = ["CPUExecutionProvider"]
+        session = new_session(args.model, providers=providers)
+    provider_message = ", ".join(providers)
     active_providers = session.inner_session.get_providers()
 
     print(
